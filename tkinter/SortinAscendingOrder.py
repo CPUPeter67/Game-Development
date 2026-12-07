@@ -6,6 +6,6 @@ students_details = [('James', 5, 48.5), ('Nail', 6, 52.5),('Paul', 5, 42.10),
 students = np.array(students_details, dtype=data_type)
 print("Original array:")
 print(students)
-print("Sort by height")
+print("Sort it by height")
 print(np.sort(students, order='height'))
 
