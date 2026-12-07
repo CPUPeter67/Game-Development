@@ -2,6 +2,7 @@ from io import BytesIO
 import math
 import queue
 import random
+import sys
 import threading
 import time
 import tkinter as tk
@@ -12,15 +13,16 @@ import chess
 import chess.pgn
 import chess.svg
 import resvg_py
+import ctypes
 from PIL import Image, ImageTk
 
 
-BACKGROUND = "#11191B"
-PANEL = "#1B292B"
-PANEL_LIGHT = "#28393B"
-TEXT = "#F1F3EC"
-MUTED = "#A3B1AC"
-ACCENT = "#C5DE83"
+BACKGROUND = "#0F1718"
+PANEL = "#192426"
+PANEL_LIGHT = "#253438"
+TEXT = "#F4F6F0"
+MUTED = "#A5B3AE"
+ACCENT = "#C9DF91"
 LIGHT_SQUARE = "#EFE7D6"
 DARK_SQUARE = "#65847B"
 SELECTED = "#E8B85C"
@@ -129,6 +131,13 @@ for theme_name, (light_fill, dark_fill, light_outline, dark_outline, finish) in 
 		"piece_dark_outline": dark_outline,
 		"piece_finish": finish,
 	})
+PIECE_THEMES = {
+	"Classic": ("#F7F3E8", "#30343A", "#777B78", "#E5E9E4", "solid", "Balanced ivory and charcoal"),
+	"Staunton": ("#F0E9D8", "#4A5354", "#8B9692", "#DDE4DF", "solid", "Warm ivory and graphite"),
+	"Modern": ("#EEF4F3", "#354248", "#73818A", "#DBE5E3", "metallic", "Cool satin silver and graphite"),
+	"Wooden": ("#F3D9A7", "#5A392C", "#80613D", "#D5B47A", "wood", "Warm carved wood tones"),
+	"Royal": ("#FFF0C2", "#5B3C29", "#9A7042", "#EAD79E", "wood", "Elegant gold and walnut"),
+}
 PIECE_VALUES = {
 	chess.PAWN: 100,
 	chess.KNIGHT: 320,
@@ -155,13 +164,13 @@ def draw_piece(canvas, center_x, center_y, size, piece, theme=None, image_height
 		canvas.piece_image_cache = cache
 	key = (piece.piece_type, piece.color, image_size, image_height, theme["piece_light"],
 		   theme["piece_dark"], theme["piece_light_outline"],
-		   theme["piece_dark_outline"], theme["piece_finish"])
+		   theme["piece_dark_outline"], theme["piece_finish"], theme.get("piece_style", "classic"))
 	image = cache.get(key)
 	if image is None:
 		base_key = (piece.piece_type, piece.color, image_size, image_size,
 					theme["piece_light"], theme["piece_dark"],
 					theme["piece_light_outline"], theme["piece_dark_outline"],
-					theme["piece_finish"])
+					theme["piece_finish"], theme.get("piece_style", "classic"))
 		base_image = cache.get(base_key)
 		if base_image is None:
 			base_image = ImageTk.PhotoImage(
@@ -182,70 +191,69 @@ def draw_piece(canvas, center_x, center_y, size, piece, theme=None, image_height
 def _themed_piece_svg(piece, theme, size):
 	svg = chess.svg.piece(piece, size=size)
 	root = ET.fromstring(svg)
-	namespace = "http://www.w3.org/2000/svg"
-	group = root.find(f"{{{namespace}}}g")
-	color_key = "light" if piece.color == chess.WHITE else "dark"
-	piece_fill = theme[f"piece_{color_key}"]
-	piece_outline = theme[f"piece_{color_key}_outline"]
-	group.set("fill", piece_fill)
-	group.set("stroke", piece_outline)
+	namespace = 'http://www.w3.org/2000/svg'
+	group = root.find(f'{{{namespace}}}g')
+	color_key = 'light' if piece.color == chess.WHITE else 'dark'
+	piece_fill = theme[f'piece_{color_key}']
+	piece_outline = theme[f'piece_{color_key}_outline']
+	group.set('fill', piece_fill)
+	group.set('stroke', piece_outline)
 
-	finish = theme["piece_finish"]
-	if finish in ("wood", "metallic"):
-		definition = ET.Element(f"{{{namespace}}}defs")
-		gradient = ET.SubElement(definition, f"{{{namespace}}}linearGradient", {
-			"id": "theme-finish", "x1": "0%", "y1": "0%", "x2": "12%", "y2": "100%",
+	finish = theme['piece_finish']
+	if finish in ('wood', 'metallic'):
+		definition = ET.Element(f'{{{namespace}}}defs')
+		gradient = ET.SubElement(definition, f'{{{namespace}}}linearGradient', {
+			'id': 'theme-finish', 'x1': '0%', 'y1': '0%', 'x2': '12%', 'y2': '100%',
 		})
-		if finish == "metallic":
+		if finish == 'metallic':
 			stops = (
-				(("0%", "#E5ECEB"), ("48%", "#BFCBCB"), ("100%", "#D8E0DE"))
+				(('0%', '#E5ECEB'), ('48%', '#BFCBCB'), ('100%', '#D8E0DE'))
 				if piece.color == chess.WHITE else
-				(("0%", "#52636A"), ("52%", "#394A52"), ("100%", "#2C3C44"))
+				(('0%', '#52636A'), ('52%', '#394A52'), ('100%', '#2C3C44'))
 			)
 		else:
 			stops = (
-				(("0%", "#F2DDB2"), ("55%", "#E5C58B"), ("100%", "#D8B578"))
+				(('0%', '#F2DDB2'), ('55%', '#E5C58B'), ('100%', '#D8B578'))
 				if piece.color == chess.WHITE else
-				(("0%", "#75513D"), ("52%", "#5E4031"), ("100%", "#4B3329"))
+				(('0%', '#75513D'), ('52%', '#5E4031'), ('100%', '#4B3329'))
 			)
 		for offset, color in stops:
-			ET.SubElement(gradient, f"{{{namespace}}}stop", {
-				"offset": offset, "stop-color": color,
+			ET.SubElement(gradient, f'{{{namespace}}}stop', {
+				'offset': offset, 'stop-color': color,
 			})
 		root.insert(0, definition)
-		group.set("fill", "url(#theme-finish)")
+		group.set('fill', 'url(#theme-finish)')
 
 	for element in group.iter():
 		if element is group:
 			continue
-		styled_fill = "url(#theme-finish)" if finish in ("wood", "metallic") else piece_fill
-		fill = element.get("fill")
-		if fill and fill.lower() != "none":
-			element.set("fill", styled_fill)
-		stroke = element.get("stroke")
-		if stroke and stroke.lower() != "none":
-			element.set("stroke", piece_outline)
-		style = element.get("style")
+		styled_fill = 'url(#theme-finish)' if finish in ('wood', 'metallic') else piece_fill
+		fill = element.get('fill')
+		if fill and fill.lower() != 'none':
+			element.set('fill', styled_fill)
+		stroke = element.get('stroke')
+		if stroke and stroke.lower() != 'none':
+			element.set('stroke', piece_outline)
+		style = element.get('style')
 		if style:
 			declarations = {}
-			for declaration in style.split(";"):
-				property_name, separator, value = declaration.partition(":")
+			for declaration in style.split(';'):
+				property_name, separator, value = declaration.partition(':')
 				if separator:
 					declarations[property_name.strip()] = value.strip()
-			if declarations.get("fill", "").lower() != "none":
-				declarations["fill"] = styled_fill
-			if declarations.get("stroke", "").lower() != "none":
-				declarations["stroke"] = piece_outline
-			element.set("style", "; ".join(
-				f"{property_name}:{value}" for property_name, value in declarations.items()
-			) + ";")
+			if declarations.get('fill', '').lower() != 'none':
+				declarations['fill'] = styled_fill
+			if declarations.get('stroke', '').lower() != 'none':
+				declarations['stroke'] = piece_outline
+			element.set('style', '; '.join(
+				f'{property_name}:{value}' for property_name, value in declarations.items()
+			) + ';')
 
-	return ET.tostring(root, encoding="unicode")
-
+	return ET.tostring(root, encoding='unicode')
 
 def _render_piece_image(size, piece, theme=None):
 	theme = theme or BOARD_THEMES["Greenhouse"]
-	oversampled_size = size * 4
+	oversampled_size = size * 6
 	styled_svg = _themed_piece_svg(piece, theme, oversampled_size)
 	png_data = resvg_py.svg_to_bytes(
 		svg_string=styled_svg,
@@ -446,7 +454,9 @@ class ChessGame:
 		self.clock_last_tick = time.monotonic()
 		self.match_started = False
 		self.theme_name = "Greenhouse"
-		self.board_theme = BOARD_THEMES[self.theme_name]
+		self.piece_theme_name = "Classic"
+		self.board_theme = BOARD_THEMES[self.theme_name].copy()
+		self._apply_piece_theme(self.piece_theme_name)
 		self.search_token = 0
 		self.ai_cancel_event = None
 		self.ai_after_id = None
@@ -455,8 +465,8 @@ class ChessGame:
 
 		self.root.title("Chess.py")
 		self.root.configure(bg=BACKGROUND)
-		self.root.geometry("1120x790")
-		self.root.minsize(620, 760)
+		self.root.geometry("1200x820")
+		self.root.minsize(760, 760)
 		self._build_styles()
 		self._build_layout()
 		self._stacked_layout = None
@@ -505,13 +515,13 @@ class ChessGame:
 		self.root.configure(menu=menubar)
 
 		header = tk.Frame(self.root, bg=BACKGROUND)
-		header.pack(fill="x", padx=28, pady=(22, 14))
+		header.pack(fill="x", padx=32, pady=(24, 18))
 
 		title_area = tk.Frame(header, bg=BACKGROUND)
 		title_area.pack(side="left", fill="x", expand=True)
 		tk.Label(title_area, text="CHESS.PY", bg=BACKGROUND, fg=ACCENT,
 				 font=("Segoe UI", 10, "bold")).pack(anchor="w")
-		tk.Label(title_area, text="Chess.py", bg=BACKGROUND, fg=TEXT,
+		tk.Label(title_area, text="Chess", bg=BACKGROUND, fg=TEXT,
 				 font=("Segoe UI", 25, "bold")).pack(anchor="w", pady=(1, 0))
 
 		self.header_actions = tk.Frame(header, bg=BACKGROUND)
@@ -527,7 +537,7 @@ class ChessGame:
 		self.start_button.pack(side="left")
 
 		content = tk.Frame(self.root, bg=BACKGROUND)
-		content.pack(fill="both", expand=True, padx=28, pady=(0, 24))
+		content.pack(fill="both", expand=True, padx=32, pady=(0, 28))
 		content.columnconfigure(0, weight=1)
 		content.rowconfigure(0, weight=1)
 		self.content = content
@@ -545,10 +555,12 @@ class ChessGame:
 		self.canvas.bind("<B1-Motion>", self._on_board_drag_motion)
 		self.canvas.bind("<ButtonRelease-1>", self._on_board_drag_release)
 
-		self.side_panel = tk.Frame(content, bg=PANEL, width=280)
+		self.side_panel = tk.Frame(content, bg=PANEL, width=300, borderwidth=0,
+								 highlightthickness=1,
+								 highlightbackground="#355052")
 		self.side_panel.grid(row=0, column=1, sticky="ns")
 		self.side_panel.grid_propagate(False)
-		self.side_panel.configure(width=280, height=470)
+		self.side_panel.configure(width=300, height=470)
 
 		self.status_dot = tk.Canvas(self.side_panel, width=12, height=12,
 									bg=PANEL, highlightthickness=0)
@@ -610,7 +622,7 @@ class ChessGame:
 		self.history = tk.Listbox(
 			history_frame, bg=PANEL, fg=TEXT, selectbackground=PANEL_LIGHT,
 			selectforeground=TEXT, highlightthickness=0, borderwidth=0,
-			font=("Consolas", 10), activestyle="none", takefocus=False,
+			font=("Segoe UI", 10), activestyle="none", takefocus=False,
 		)
 		self.history.pack(side="left", fill="both", expand=True)
 		scrollbar = ttk.Scrollbar(history_frame, orient="vertical", command=self.history.yview,
@@ -643,9 +655,9 @@ class ChessGame:
 				self.side_panel.grid(row=0, column=1, sticky="ns")
 			self._stacked_layout = stacked
 		if stacked:
-			self.side_panel.configure(width=max(280, width - 56))
+			self.side_panel.configure(width=max(300, width - 64))
 		else:
-			self.side_panel.configure(width=280)
+			self.side_panel.configure(width=300)
 
 	def import_pgn(self):
 		path = filedialog.askopenfilename(
@@ -695,8 +707,9 @@ class ChessGame:
 		button = tk.Button(
 			parent, text=text, command=command, bg=background, fg=foreground,
 			activebackground=hover_background, activeforeground=foreground, relief="flat",
-			disabledforeground=MUTED, borderwidth=0, padx=14, pady=9, cursor="hand2",
-			highlightthickness=0, font=("Segoe UI", 10, "bold"),
+			disabledforeground=MUTED, borderwidth=0, padx=16, pady=10, cursor="hand2",
+			highlightthickness=0,
+			font=("Segoe UI", 10, "bold"),
 		)
 		button.bind("<Enter>", lambda _event: button.configure(bg=hover_background)
 					 if button["state"] == tk.NORMAL else None)
@@ -732,7 +745,7 @@ class ChessGame:
 		dialog.transient(self.root)
 		dialog.resizable(False, False)
 		dialog.grab_set()
-		dialog.geometry("440x620")
+		dialog.geometry("440x700")
 
 		ttk.Label(dialog, text="Settings", style="SettingsTitle.TLabel").pack(
 			anchor="w", padx=24, pady=(22, 2))
@@ -791,6 +804,39 @@ class ChessGame:
 			style="Theme.TCheckbutton",
 		).pack(anchor="w", padx=24, pady=(0, 2))
 		selection = tk.StringVar(value=self.theme_name)
+		piece_selection = tk.StringVar(value=self.piece_theme_name)
+		ttk.Label(dialog, text="Piece theme", style="SettingsSubtitle.TLabel").pack(
+			anchor="w", padx=24, pady=(8, 5))
+		piece_row = tk.Frame(dialog, bg=BACKGROUND)
+		piece_row.pack(fill="x", padx=24, pady=(0, 10))
+		piece_box = ttk.Combobox(
+			piece_row, textvariable=piece_selection,
+			values=tuple(PIECE_THEMES), state="readonly", style="Game.TCombobox",
+			width=16,
+		)
+		piece_box.pack(side="left")
+		piece_preview = tk.Canvas(piece_row, width=128, height=56, bg=BACKGROUND,
+							  highlightthickness=0, bd=0)
+		piece_preview.pack(side="right")
+
+		def update_piece_preview(_event=None):
+			piece_preview.delete("all")
+			piece_preview.create_rectangle(8, 4, 120, 52, fill=PANEL, outline="#355052")
+			light_fill, dark_fill, light_outline, dark_outline, finish, _description = PIECE_THEMES[piece_selection.get()]
+			preview_theme = self.board_theme.copy()
+			preview_theme.update({
+				"piece_light": light_fill,
+				"piece_dark": dark_fill,
+				"piece_light_outline": light_outline,
+				"piece_dark_outline": dark_outline,
+				"piece_finish": finish,
+			})
+			draw_piece(piece_preview, 35, 28, 46, chess.Piece(chess.PAWN, chess.WHITE), preview_theme)
+			draw_piece(piece_preview, 64, 28, 50, chess.Piece(chess.KNIGHT, chess.WHITE), preview_theme)
+			draw_piece(piece_preview, 94, 28, 52, chess.Piece(chess.KING, chess.WHITE), preview_theme)
+
+		piece_box.bind("<<ComboboxSelected>>", update_piece_preview)
+		update_piece_preview()
 		drag_selection = tk.BooleanVar(value=self.drag_to_move)
 		ttk.Checkbutton(
 			dialog, text="Drag pieces to move", variable=drag_selection,
@@ -878,6 +924,7 @@ class ChessGame:
 				self.drag_pointer = None
 			self._refresh_mode_controls()
 			self._apply_board_theme(selection.get())
+			self._apply_piece_theme(piece_selection.get())
 			self._update_view()
 			dialog.destroy()
 			if (self.match_started and self.game_mode == "computer"
@@ -889,11 +936,26 @@ class ChessGame:
 		apply_button.configure(command=apply_theme)
 		dialog.bind("<Escape>", lambda _event: dialog.destroy())
 
+	def _apply_piece_theme(self, name):
+		if name not in PIECE_THEMES:
+			return
+		light_fill, dark_fill, light_outline, dark_outline, finish, _description = PIECE_THEMES[name]
+		self.piece_theme_name = name
+		self.board_theme = self.board_theme.copy()
+		self.board_theme.update({
+			"piece_light": light_fill,
+			"piece_dark": dark_fill,
+			"piece_light_outline": light_outline,
+			"piece_dark_outline": dark_outline,
+			"piece_finish": finish,
+		})
+
 	def _apply_board_theme(self, name):
 		if name not in BOARD_THEMES:
 			return
 		self.theme_name = name
-		self.board_theme = BOARD_THEMES[name]
+		self.board_theme = BOARD_THEMES[name].copy()
+		self._apply_piece_theme(self.piece_theme_name)
 		self._draw_board()
 
 	def _draw_board(self):
@@ -902,7 +964,7 @@ class ChessGame:
 		height = self.canvas.winfo_height()
 		if width < 10 or height < 10:
 			return
-		vertical_margin = 25
+		vertical_margin = 26
 		board_size = min(width - 150, height - vertical_margin * 2)
 		if board_size <= 0:
 			return
@@ -1007,6 +1069,11 @@ class ChessGame:
 											text=chess.FILE_NAMES[file_index], fill=MUTED,
 											font=("Segoe UI", 9, "bold"))
 
+		self.canvas.create_rectangle(
+			left - 1, top - 1,
+			left + board_size + 1, top + square_height * 8 + 1,
+			outline="#0A1112", width=2,
+		)
 		self._draw_capture_trays(captured_pieces, left, top, board_size)
 
 		if animation:
@@ -1604,6 +1671,14 @@ class ChessGame:
 
 
 def main():
+	if sys.platform == "win32":
+		try:
+			ctypes.windll.shcore.SetProcessDpiAwareness(2)
+		except (AttributeError, OSError):
+			try:
+				ctypes.windll.user32.SetProcessDPIAware()
+			except (AttributeError, OSError):
+				pass
 	root = tk.Tk()
 	ChessGame(root)
 	root.mainloop()
